@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Surveyor Locator Tool</title>
+    <style>
+        :root {
+            --primary: #FF4500; /* Safety Orange */
+            --dark: #222;
+            --light: #f4f4f4;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--dark);
+            color: var(--light);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+            text-align: center;
+        }
+
+        /* Input Panel */
+        #setup-panel {
+            background: #333;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+            z-index: 10;
+        }
+
+        input {
+            padding: 10px;
+            margin: 5px;
+            border-radius: 5px;
+            border: none;
+            width: 80%;
+            text-align: center;
+        }
+
+        button {
+            background-color: var(--primary);
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 8px;
+            font-size: 16px;
+            cursor: pointer;
+            margin-top: 10px;
+            font-weight: bold;
+        }
+
+        button:active {
+            transform: scale(0.98);
+        }
+
+        /* Main Surveyor Interface */
+        #survey-interface {
+            display: none;
+            width: 100%;
+            height: 100%;
+            position: relative;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 20px 0;
+        }
+
+        /* The Compass Arrow */
+        .compass-container {
+            flex-grow: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+        }
+
+        #arrow {
+            font-size: 150px;
+            color: var(--primary);
+            text-shadow: 0 0 20px rgba(255, 69, 0, 0.5);
+            transition: transform 0.1s linear; /* Smooth rotation */
+            transform-origin: center;
+        }
+
+        #target-indicator {
+            position: absolute;
+            font-size: 14px;
+            color: #aaa;
+            bottom: 20%;
+        }
+
+        /* Data Readout */
+        .data-panel {
+            background: rgba(0,0,0,0.8);
+            padding: 20px;
+            width: 100%;
+            box-sizing: border-box;
+            border-top: 2px solid #444;
+        }
+
+        .metric {
+            margin-bottom: 10px;
+        }
+
+        .metric-value {
+            font-size: 2em;
+            font-weight: bold;
+            font-family: monospace;
+            color: white;
+        }
+
+        .metric-label {
+            font-size: 0.8em;
+            color: #aaa;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .accuracy-warning {
+            font-size: 0.7em;
+            color: #ffcc00;
+        }
+
+    </style>
+</head>
+<body>
+
+    <div id="setup-panel">
+        <h2>Surveyor Target</h2>
+        <p>Enter coordinates to locate:</p>
+        <input type="number" id="targetLat" placeholder="Latitude (e.g. 40.7128)" step="any">
+        <input type="number" id="targetLon" placeholder="Longitude (e.g. -74.0060)" step="any">
+        <br>
+        <button onclick="startSurveyor()">Start Tracking</button>
+    </div>
+
+    <div id="survey-interface">
+        <div class="compass-container">
+            <div id="arrow">➤</div>
+            <div id="target-indicator">Keep arrow pointing UP</div>
+        </div>
+
+        <div class="data-panel">
+            <div class="metric">
+                <div class="metric-value" id="distanceDisplay">0.0 m</div>
+                <div class="metric-label">Distance to Target</div>
+            </div>
+            <div class="metric">
+                <div class="metric-value" id="accuracyDisplay">--</div>
+                <div class="metric-label">GPS Accuracy</div>
+            </div>
+            <button onclick="location.reload()" style="background:#444; padding: 8px 16px; font-size:12px;">Reset</button>
+        </div>
+    </div>
+
+    <script>
+        let targetLat, targetLon;
+        let currentLat, currentLon, currentHeading = 0;
+        
+        // Setup inputs
+        const arrowEl = document.getElementById('arrow');
+        const distEl = document.getElementById('distanceDisplay');
+        const accEl = document.getElementById('accuracyDisplay');
+        const setupPanel = document.getElementById('setup-panel');
+        const interfacePanel = document.getElementById('survey-interface');
+
+        function startSurveyor() {
+            targetLat = parseFloat(document.getElementById('targetLat').value);
+            targetLon = parseFloat(document.getElementById('targetLon').value);
+
+            if (isNaN(targetLat) || isNaN(targetLon)) {
+                alert("Please enter valid decimal coordinates.");
+                return;
+            }
+
+            // Request Device Orientation Permission (Required for iOS 13+)
+            if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+                DeviceOrientationEvent.requestPermission()
+                    .then(response => {
+                        if (response === 'granted') {
+                            initSensors();
+                        } else {
+                            alert("Compass permission is required for directional guidance.");
+                        }
+                    })
+                    .catch(console.error);
+            } else {
+                // Non-iOS 13+ devices
+                initSensors();
+            }
+        }
+
+        function initSensors() {
+            setupPanel.style.display = 'none';
+            interfacePanel.style.display = 'flex';
+
+            // 1. Start Compass
+            window.addEventListener('deviceorientation', handleOrientation);
+
+            // 2. Start GPS
+            if ("geolocation" in navigator) {
+                navigator.geolocation.watchPosition(
+                    handlePosition, 
+                    handleError, 
+                    { enableHighAccuracy: true, maximumAge: 0, timeout: 5000 }
+                );
+            } else {
+                alert("Geolocation is not supported by your browser.");
+            }
+        }
+
+        // --- SENSOR HANDLERS ---
+
+        function handleOrientation(event) {
+            // iOS uses webkitCompassHeading, others use alpha
+            let heading = event.webkitCompassHeading || Math.abs(event.alpha - 360);
+            currentHeading = heading;
+            updateUI();
+        }
+
+        function handlePosition(position) {
+            currentLat = position.coords.latitude;
+            currentLon = position.coords.longitude;
+            
+            // Update Accuracy
+            accEl.innerText = `±${Math.round(position.coords.accuracy)} m`;
+            
+            updateUI();
+        }
+
+        function handleError(error) {
+            console.warn(`ERROR(${error.code}): ${error.message}`);
+        }
+
+        // --- CALCULATIONS ---
+
+        function updateUI() {
+            if (!currentLat || !targetLat) return;
+
+            // 1. Calculate Distance (Haversine Formula)
+            const dist = getDistanceFromLatLonInMeters(currentLat, currentLon, targetLat, targetLon);
+            
+            // Format distance nicely
+            if(dist > 1000) {
+                distEl.innerText = (dist / 1000).toFixed(2) + " km";
+            } else {
+                distEl.innerText = Math.round(dist) + " m";
+            }
+
+            // 2. Calculate Bearing (Direction from you to target)
+            const bearing = getBearing(currentLat, currentLon, targetLat, targetLon);
+
+            // 3. Rotate Arrow
+            // The arrow rotation needs to be: Bearing - Current Heading
+            // If bearing is 90 (East) and you face 0 (North), arrow must rotate 90 deg right.
+            let rotation = bearing - currentHeading;
+            
+            // Keep arrow pointing "up" relative to device
+            arrowEl.style.transform = `rotate(${rotation}deg)`;
+        }
+
+        // Helper: Haversine Distance
+        function getDistanceFromLatLonInMeters(lat1, lon1, lat2, lon2) {
+            const R = 6371e3; // metres
+            const φ1 = lat1 * Math.PI/180;
+            const φ2 = lat2 * Math.PI/180;
+            const Δφ = (lat2-lat1) * Math.PI/180;
+            const Δλ = (lon2-lon1) * Math.PI/180;
+
+            const a = Math.sin(Δφ/2) * Math.sin(Δφ/2) +
+                      Math.cos(φ1) * Math.cos(φ2) *
+                      Math.sin(Δλ/2) * Math.sin(Δλ/2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+
+            return R * c;
+        }
+
+        // Helper: Bearing calculation
+        function getBearing(startLat, startLng, destLat, destLng) {
+            startLat = toRadians(startLat);
+            startLng = toRadians(startLng);
+            destLat = toRadians(destLat);
+            destLng = toRadians(destLng);
+
+            y = Math.sin(destLng - startLng) * Math.cos(destLat);
+            x = Math.cos(startLat) * Math.sin(destLat) -
+                Math.sin(startLat) * Math.cos(destLat) * Math.cos(destLng - startLng);
+            brng = Math.atan2(y, x);
+            brng = toDegrees(brng);
+            return (brng + 360) % 360;
+        }
+
+        function toRadians(deg) { return deg * (Math.PI/180); }
+        function toDegrees(rad) { return rad * (180/Math.PI); }
+
+    </script>
+</body>
+</html>
